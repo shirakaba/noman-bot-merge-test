@@ -53,7 +53,11 @@ jobs:
         shell: bash
         run: |
           pr_number="${{ steps.pr.outputs.pr-number }}"
-          gh pr merge "$pr_number" --squash --delete-branch
+          # Use the REST merge endpoint directly. `gh pr merge` does a client-side
+          # mergeability preflight and refuses a BLOCKED PR without ever calling
+          # the merge API; the REST endpoint lets the app's ruleset bypass apply.
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$pr_number/merge" \
+            -f merge_method=squash
 
           merged_at=$(gh pr view "$pr_number" --json mergedAt -q .mergedAt)
           if [[ -z "$merged_at" || "$merged_at" == "null" ]]; then
@@ -62,3 +66,7 @@ jobs:
             exit 1
           fi
           echo "Merged at: $merged_at"
+
+          # Best-effort branch cleanup.
+          head=$(gh pr view "$pr_number" --json headRefName -q .headRefName)
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$head" || true
