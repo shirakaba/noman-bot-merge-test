@@ -1,0 +1,64 @@
+name: Bump and merge (test)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump-and-merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate GitHub app token
+        id: generate-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.BOT_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.generate-token.outputs.token }}
+
+      - name: Create bump commit + PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          ts="$(date -u +%Y%m%d%H%M%S)"
+          branch="bump-$ts"
+          git checkout -b "$branch"
+          echo "- bump $ts" >> CHANGELOG.md
+          git add CHANGELOG.md
+          git commit -m "chore: bump $ts"
+          git push origin "$branch"
+
+          gh pr create --base main --head "$branch" \
+            --title "chore: bump $ts" --body "Automated bump (test)"
+          pr_number=$(gh pr view "$branch" --json number -q .number)
+          echo "pr-number=$pr_number" >> "$GITHUB_OUTPUT"
+
+      - name: Merge PR
+        env:
+          GH_TOKEN: ${{ steps.generate-token.outputs.token }}
+        shell: bash
+        run: |
+          pr_number="${{ steps.pr.outputs.pr-number }}"
+          gh pr merge "$pr_number" --squash --delete-branch
+
+          merged_at=$(gh pr view "$pr_number" --json mergedAt -q .mergedAt)
+          if [[ -z "$merged_at" || "$merged_at" == "null" ]]; then
+            echo "ERROR: PR #$pr_number was not merged." >&2
+            gh pr view "$pr_number" --json state,mergeStateStatus,reviewDecision || true
+            exit 1
+          fi
+          echo "Merged at: $merged_at"
